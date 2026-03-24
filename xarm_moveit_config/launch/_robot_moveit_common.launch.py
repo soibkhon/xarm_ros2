@@ -64,6 +64,9 @@ def launch_setup(context, *args, **kwargs):
     moveit_config_package_name = 'xarm_moveit_config'
     xarm_type = '{}{}'.format(robot_type.perform(context), dof.perform(context) if robot_type.perform(context) in ('xarm', 'lite') else '')
 
+    package_dir = get_package_share_directory(moveit_config_package_name)
+    description_joint_limits = {'robot_description_planning': load_yaml(package_dir, 'joint_limits.yaml')}
+    
     # robot_description_parameters
     # xarm_moveit_config/launch/lib/robot_moveit_config_lib.py
     mod = load_python_launch_file_as_module(os.path.join(get_package_share_directory(moveit_config_package_name), 'launch', 'lib', 'robot_moveit_config_lib.py'))
@@ -121,6 +124,7 @@ def launch_setup(context, *args, **kwargs):
     load_yaml = getattr(mod, 'load_yaml')
     controllers_yaml = load_yaml(moveit_config_package_name, 'config', xarm_type, '{}.yaml'.format(controllers_name.perform(context)))
     ompl_planning_yaml = load_yaml(moveit_config_package_name, 'config', xarm_type, 'ompl_planning.yaml')
+    
     kinematics_yaml = robot_description_parameters['robot_description_kinematics']
     joint_limits_yaml = robot_description_parameters.get('robot_description_planning', None)
 
@@ -161,11 +165,15 @@ def launch_setup(context, *args, **kwargs):
         kinematics_yaml=kinematics_yaml, joint_limits_yaml=joint_limits_yaml, 
         prefix=prefix.perform(context))
 
-    # Planning Configuration
+    # ============================================================================
+    # PLANNING PIPELINE CONFIGURATION
+    # ============================================================================
     ompl_planning_pipeline_config = {
         'default_planning_pipeline': 'ompl',
         'planning_pipelines': ['ompl'],
     }
+    
+    # OMPL Configuration
     if os.environ.get('ROS_DISTRO', '') > 'iron':
         ompl_planning_pipeline_config['ompl'] = {
             'planning_plugins': ['ompl_interface/OMPLPlanner'],
@@ -188,6 +196,38 @@ def launch_setup(context, *args, **kwargs):
             'start_state_max_bounds_error': 0.1,
         }
     ompl_planning_pipeline_config['ompl'].update(ompl_planning_yaml)
+    
+    # ============================================================================
+    # Pilz Planning Pipeline
+    # ============================================================================
+    pilz_planning_pipeline_config = {
+        "planning_plugin": "pilz_industrial_motion_planner/CommandPlanner",
+        "request_adapters": "default_planner_request_adapters/FixWorkspaceBounds default_planner_request_adapters/FixStartStateBounds default_planner_request_adapters/FixStartStateCollision default_planner_request_adapters/SetMaxCartesianEndEffectorSpeed",
+        "start_state_max_bounds_error": 0.1,
+        "planning_time": 10.0,
+        "default_planner_config": "LIN"  # PTP, LIN, or CIRC
+        }
+    
+    cartesian_limits_file = os.path.join(package_dir, 'moveit_resource', 'pilz_cartesian_limits.yaml')
+    if os.path.exists(cartesian_limits_file):
+        cartesian_limits_yaml = load_yaml(package_dir, 'pilz_cartesian_limits.yaml')
+        cartesian_limits_values = cartesian_limits_yaml.get('cartesian_limits', cartesian_limits_yaml)
+    else:
+        cartesian_limits_values = {
+                "max_trans_vel": 1.0,
+                "max_trans_acc": 1.0,
+                "max_trans_dec": 1.0,
+                "max_rot_vel": 1.0,
+                "max_rot_acc": 2.0,
+                "max_rot_dec": 2.0
+            }
+
+    description_joint_limits['robot_description_planning']['cartesian_limits'] = cartesian_limits_values
+
+    
+    pilz_planning_yaml_path = os.path.join(package_dir, 'config', 'pilz_industrial_motion_planner_planning.yaml')
+    if os.path.exists(pilz_planning_yaml_path):
+        pilz_planning_pipeline_config.update(load_yaml(package_dir, 'pilz_industrial_motion_planner_planning.yaml'))
 
     # Moveit controllers Configuration
     moveit_controllers = {
@@ -213,29 +253,7 @@ def launch_setup(context, *args, **kwargs):
         'publish_geometry_updates': True,
         'publish_state_updates': True,
         'publish_transforms_updates': True,
-        # "planning_scene_monitor_options": {
-        #     "name": "planning_scene_monitor",
-        #     "robot_description": "robot_description",
-        #     "joint_state_topic": "/joint_states",
-        #     "attached_collision_object_topic": "/move_group/planning_scene_monitor",
-        #     "publish_planning_scene_topic": "/move_group/publish_planning_scene",
-        #     "monitored_planning_scene_topic": "/move_group/monitored_planning_scene",
-        #     "wait_for_initial_state_timeout": 10.0,
-        # },
     }
-
-    # sensor_manager_parameters = {
-    #     'sensors': ['ros'],
-    #     'octomap_resolution': 0.02,
-    #     'ros.sensor_plugin': 'occupancy_map_monitor/PointCloudOctomapUpdater',
-    #     'ros.point_cloud_topic': '/camera/depth/color/points',
-    #     'ros.max_range': 2.0,
-    #     'ros.point_subsample': 1,
-    #     'ros.padding_offset': 0.1,
-    #     'ros.padding_scale': 1.0,
-    #     'ros.max_update_rate': 1.0,
-    #     'ros.filtered_cloud_topic': 'filtered_cloud',
-    # }
 
     # Start the actual move_group node/action server
     move_group_node = Node(
@@ -249,13 +267,11 @@ def launch_setup(context, *args, **kwargs):
             plan_execution,
             moveit_controllers,
             planning_scene_monitor_parameters,
-            # sensor_manager_parameters,
             {'use_sim_time': use_sim_time},
         ],
     )
 
     # rviz with moveit configuration
-    # rviz_config_file = PathJoinSubstitution([FindPackageShare(moveit_config_package_name), 'config', xarm_type, 'planner.rviz' if no_gui_ctrl.perform(context) == 'true' else 'moveit.rviz'])
     rviz_config_file = PathJoinSubstitution([FindPackageShare(moveit_config_package_name), 'rviz', 'planner.rviz' if no_gui_ctrl.perform(context) == 'true' else 'moveit.rviz'])
     rviz2_node = Node(
         package='rviz2',
@@ -284,7 +300,6 @@ def launch_setup(context, *args, **kwargs):
         executable='static_transform_publisher',
         name='static_transform_publisher',
         output='screen',
-        # arguments=['0.0', '0.0', '0.0', '0.0', '0.0', '0.0', 'world', 'link_base'],
         arguments=args,
         parameters=[{'use_sim_time': use_sim_time}],
     )

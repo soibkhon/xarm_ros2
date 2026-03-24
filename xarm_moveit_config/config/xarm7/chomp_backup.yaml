@@ -1,0 +1,38 @@
+# CHOMP Planning Configuration for xArm7
+# CHOMP: Covariant Hamiltonian Optimization for Motion Planning
+
+planning_plugin: chomp_interface/CHOMPPlanner
+enable_failure_recovery: true
+jiggle_fraction: 0.05
+request_adapters: >-
+    default_planner_request_adapters/AddTimeOptimalParameterization
+    default_planner_request_adapters/ResolveConstraintFrames
+    default_planner_request_adapters/FixWorkspaceBounds
+    default_planner_request_adapters/FixStartStateBounds
+    default_planner_request_adapters/FixStartStateCollision
+    default_planner_request_adapters/FixStartStatePathConstraints
+start_state_max_bounds_error: 0.1
+
+# CHOMP Parameters
+planning_time_limit: 15.0
+max_iterations: 500
+max_iterations_after_collision_free: 5
+smoothness_cost_weight: 1.0
+obstacle_cost_weight: 0.3
+learning_rate: 0.005
+smoothness_cost_velocity: 0.0
+smoothness_cost_acceleration: 0.7
+smoothness_cost_jerk: 0.3
+ridge_factor: 0.001
+use_pseudo_inverse: false
+pseudo_inverse_ridge_factor: 1e-4
+joint_update_limit: 0.1
+collision_clearance: 0.1
+collision_threshold: 0.07
+use_stochastic_descent: true
+enable_failure_recovery: true
+max_recovery_attempts: 10
+
+# Group specific settings
+xarm7:
+  default_planner_config: CHOMP

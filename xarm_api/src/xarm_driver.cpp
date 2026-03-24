@@ -289,27 +289,19 @@ namespace xarm_api
         bool add_bio_gripper;
         node_->get_parameter_or("add_bio_gripper", add_bio_gripper, false);
 
-        if (_firmware_version_is_ge(2, 7, 101) && (add_gripper || add_bio_gripper)) {
+        bool publish_joint_currents;
+        node_->get_parameter_or("publish_joint_currents", publish_joint_currents, true);
+
+        if (_firmware_version_is_ge(2, 7, 1) && (add_gripper || add_bio_gripper || publish_joint_currents)) {
             sock_rt_ = new SocketPort((char *)server_ip.data(), 30000, 10, 1024, 1);
-            std::thread([this]() {
+            std::thread([this, publish_joint_currents]() {
                 int ret;
                 int size = 0;
                 unsigned char rx_data[1024];
 
-                // float target_joint_positions[7];
-                // float target_joint_velocities[7];
-                // float target_joint_accelerations[7];
-                // float actual_joint_positions[7];
-                // float actual_joint_velocities[7];
-                // float actual_joint_accelerations[7];
-                // float actual_joint_currents[7];
-                // float estimated_joint_torques[7];
-
-                // float ftsensor_raw_data[6];
-                // float ftsensor_filtered_data[6];
+                float actual_joint_currents[7];
 
                 int dev_type = 0;
-                // int dev_status = 0;
                 int external_device_info[3];
                 int gripper_pulse;
 
@@ -324,40 +316,19 @@ namespace xarm_api
                     if (size == 0) size = bin8_to_32(rx_data + 4);
                     unsigned char *data_fp = &rx_data[4];
 
-                    // hex_to_nfp32(data_fp + 32, target_joint_positions, 7);
-                    // hex_to_nfp32(data_fp + 60, target_joint_velocities, 7);
-                    // // hex_to_nfp32(data_fp + 88, target_joint_accelerations, 7);
-                    // hex_to_nfp32(data_fp + 116, actual_joint_positions, 7);
-                    // hex_to_nfp32(data_fp + 144, actual_joint_velocities, 7);
-                    // // hex_to_nfp32(data_fp + 172, actual_joint_accelerations, 7);
-                    // hex_to_nfp32(data_fp + 200, actual_joint_currents, 7);
-                    // hex_to_nfp32(data_fp + 118, estimated_joint_torques, 7);
-
-                    // hex_to_nfp32(data_fp + 688, ftsensor_raw_data, 6);
-                    // hex_to_nfp32(data_fp + 712, ftsensor_filtered_data, 6);
+                    // Parse and publish joint currents if enabled
+                    if (publish_joint_currents) {
+                        hex_to_nfp32(data_fp + 200, actual_joint_currents, 7);
+                        joint_currents_msg_.header.stamp = node_->get_clock()->now();
+                        for(int i = 0; i < dof_; i++)
+                        {
+                            joint_currents_msg_.effort[i] = (double)actual_joint_currents[i];
+                        }
+                        pub_joint_currents(joint_currents_msg_);
+                    }
 
                     dev_type = data_fp[736];
-                    // dev_status = data_fp[737];
                     bin8_to_ns16(data_fp + 738, external_device_info, 3);
-
-                    // joint_state_msg_.header.stamp = node_->get_clock()->now();
-                    // for(int i = 0; i < dof_; i++)
-                    // {
-                    //     if (joint_state_flags_ & 0x01) {
-                    //         joint_state_msg_.position[i] = (double)target_joint_positions[i];
-                    //     }
-                    //     else {
-                    //         joint_state_msg_.position[i] = (double)actual_joint_positions[i];
-                    //     }
-                    //     if (joint_state_flags_ & 0x02) {
-                    //         joint_state_msg_.velocity[i] = (double)target_joint_velocities[i];
-                    //     }
-                    //     else {
-                    //         joint_state_msg_.velocity[i] = (double)actual_joint_velocities[i];
-                    //     }
-                    //     joint_state_msg_.effort[i] = (double)estimated_joint_torques[i];
-                    // }
-                    // pub_joint_state(joint_state_msg_);
 
                     if (dev_type == 1 || dev_type == 2) {
                         gripper_pulse = (int)((asin((external_device_info[0] - 16) / 110.0) * 57.29577951308232 + 8.33) * 18.28);
@@ -395,7 +366,19 @@ namespace xarm_api
         }
         xarm_state_msg_.angle.resize(dof_);
 
+        // Initialize joint currents message
+        joint_currents_msg_.header.frame_id = "joint-currents data";
+        joint_currents_msg_.name.resize(dof_);
+        joint_currents_msg_.position.resize(dof_, 0);
+        joint_currents_msg_.velocity.resize(dof_, 0);
+        joint_currents_msg_.effort.resize(dof_, 0);  // Using effort field for current values
+        for(int i = 0; i < dof_; i++)
+        {
+            joint_currents_msg_.name[i] = joint_names_[i];
+        }
+
         joint_state_pub_ = hw_node_->create_publisher<sensor_msgs::msg::JointState>("joint_states", 10);
+        joint_currents_pub_ = hw_node_->create_publisher<sensor_msgs::msg::JointState>("joint_currents", 10);
         robot_state_pub_ = hw_node_->create_publisher<xarm_msgs::msg::RobotMsg>("robot_states", 10);
         cgpio_state_pub_ = hw_node_->create_publisher<xarm_msgs::msg::CIOState>("xarm_cgpio_states", 10);
         ftsensor_ext_state_pub_ = hw_node_->create_publisher<geometry_msgs::msg::WrenchStamped>("uf_ftsensor_ext_states", 10);
@@ -888,6 +871,11 @@ namespace xarm_api
     void XArmDriver::pub_joint_state(sensor_msgs::msg::JointState &js_msg)
     {
         joint_state_pub_->publish(js_msg);
+    }
+
+    void XArmDriver::pub_joint_currents(sensor_msgs::msg::JointState &jc_msg)
+    {
+        joint_currents_pub_->publish(jc_msg);
     }
 
     void XArmDriver::pub_cgpio_state(xarm_msgs::msg::CIOState &cio_msg)

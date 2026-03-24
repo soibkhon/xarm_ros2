@@ -1,0 +1,22 @@
+planning_plugin: pilz_industrial_motion_planner/CommandPlanner
+request_adapters: ""
+start_state_max_bounds_error: 0.1
+
+capabilities: >
+    pilz_industrial_motion_planner/MoveGroupSequenceAction
+    pilz_industrial_motion_planner/MoveGroupSequenceService
+
+planner_configs:
+  PTP:
+    type: PTP
+  LIN:
+    type: LIN
+  CIRC:
+    type: CIRC
+
+arm:
+  planner_configs:
+    - PTP
+    - LIN
+    - CIRC
+  default_planner_config: LIN
